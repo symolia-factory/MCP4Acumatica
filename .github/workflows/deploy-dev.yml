@@ -74,11 +74,15 @@ jobs:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
         run: |
           mkdir -p ~/.kube
-          # accept either raw or base64-encoded kubeconfig
-          if echo "$KUBE_CONFIG" | grep -q '^apiVersion'; then
-            echo "$KUBE_CONFIG" > ~/.kube/config
+          # accept either raw or base64-encoded kubeconfig (tolerate CR / wrapping / BOM)
+          clean=$(printf '%s' "$KUBE_CONFIG" | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//')
+          if printf '%s' "$clean" | grep -q '^apiVersion'; then
+            printf '%s\n' "$clean" > ~/.kube/config
+          elif printf '%s' "$clean" | tr -d '[:space:]' | base64 -d > ~/.kube/config 2>/dev/null && grep -q '^apiVersion' ~/.kube/config; then
+            :
           else
-            echo "$KUBE_CONFIG" | base64 -d > ~/.kube/config
+            echo "::error::KUBE_CONFIG is neither a raw kubeconfig nor valid base64 (length=${#clean}, base64-charset-only=$(printf '%s' "$clean" | tr -d '[:space:]' | grep -qE '^[A-Za-z0-9+/=]+$' && echo yes || echo no), lines=$(printf '%s' "$clean" | wc -l))"
+            exit 1
           fi
           chmod 600 ~/.kube/config
           kubectl cluster-info
