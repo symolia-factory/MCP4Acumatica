@@ -2,10 +2,13 @@
 # Fork-specific workflow: runs only on `develop`. The upstream release workflows are unused.
 #
 # GitHub environment "dev":
-#   vars:    ACUMATICA_URL, ACUMATICA_TENANT, ACUMATICA_ENDPOINT_VERSION, ... (every var -> ConfigMap)
-#   secrets: KUBE_CONFIG (base64 kubeconfig of the dev cluster),
+#   vars:    ACUMATICA_URL, ACUMATICA_TENANT, ACUMATICA_CLIENT_ID, ACUMATICA_ENDPOINT_NAME,
+#            ACUMATICA_ENDPOINT_VERSION, ... (every var -> ConfigMap cemp-config)
+#   secrets: KUBE_CONFIG (kubeconfig of the dev cluster, raw or base64),
 #            GHCR_PULL_TOKEN (PAT, read:packages, used by the cluster to pull the image),
-#            ACUMATICA_CLIENT_ID, ACUMATICA_CLIENT_SECRET, COOKIE_ENCRYPTION_KEY, ADMIN_SECRET
+#            ACUMATICA_CLIENT_SECRET
+#   optional secrets: COOKIE_ENCRYPTION_KEY, ADMIN_SECRET. If absent they are generated
+#            once and kept in the cluster secret cemp-secrets (stable across deploys).
 name: Deploy dev (k3s)
 
 on:
@@ -56,13 +59,10 @@ jobs:
         env:
           S_KUBE: ${{ secrets.KUBE_CONFIG }}
           S_PAT: ${{ secrets.GHCR_PULL_TOKEN }}
-          S_CID: ${{ secrets.ACUMATICA_CLIENT_ID }}
           S_CSEC: ${{ secrets.ACUMATICA_CLIENT_SECRET }}
-          S_COOKIE: ${{ secrets.COOKIE_ENCRYPTION_KEY }}
-          S_ADMIN: ${{ secrets.ADMIN_SECRET }}
         run: |
           missing=0
-          for p in KUBE:KUBE_CONFIG PAT:GHCR_PULL_TOKEN CID:ACUMATICA_CLIENT_ID CSEC:ACUMATICA_CLIENT_SECRET COOKIE:COOKIE_ENCRYPTION_KEY ADMIN:ADMIN_SECRET; do
+          for p in KUBE:KUBE_CONFIG PAT:GHCR_PULL_TOKEN CSEC:ACUMATICA_CLIENT_SECRET; do
             v="S_${p%%:*}"; [ -n "${!v}" ] || { echo "::error::Missing secret ${p##*:} in environment dev"; missing=1; }
           done
           exit $missing
@@ -91,7 +91,6 @@ jobs:
           VARS_JSON: ${{ toJSON(vars) }}
           GHCR_USER: ${{ github.repository_owner }}
           GHCR_PAT: ${{ secrets.GHCR_PULL_TOKEN }}
-          ACUMATICA_CLIENT_ID: ${{ secrets.ACUMATICA_CLIENT_ID }}
           ACUMATICA_CLIENT_SECRET: ${{ secrets.ACUMATICA_CLIENT_SECRET }}
           COOKIE_ENCRYPTION_KEY: ${{ secrets.COOKIE_ENCRYPTION_KEY }}
           ADMIN_SECRET: ${{ secrets.ADMIN_SECRET }}
@@ -99,8 +98,13 @@ jobs:
           echo "$VARS_JSON" | jq -r 'to_entries[] | "\(.key)=\(.value)"' > /tmp/vars.env
           kubectl -n "$NAMESPACE" create configmap cemp-config --from-env-file=/tmp/vars.env \
             --dry-run=client -o yaml | kubectl apply -f -
+          # GitHub secret > value already in the cluster > freshly generated
+          existing() { kubectl -n "$NAMESPACE" get secret cemp-secrets -o "jsonpath={.data.$1}" 2>/dev/null | base64 -d 2>/dev/null || true; }
+          COOKIE_ENCRYPTION_KEY="${COOKIE_ENCRYPTION_KEY:-$(existing COOKIE_ENCRYPTION_KEY)}"
+          COOKIE_ENCRYPTION_KEY="${COOKIE_ENCRYPTION_KEY:-$(openssl rand -hex 32)}"
+          ADMIN_SECRET="${ADMIN_SECRET:-$(existing ADMIN_SECRET)}"
+          ADMIN_SECRET="${ADMIN_SECRET:-$(openssl rand -base64 24)}"
           kubectl -n "$NAMESPACE" create secret generic cemp-secrets \
-            --from-literal=ACUMATICA_CLIENT_ID="$ACUMATICA_CLIENT_ID" \
             --from-literal=ACUMATICA_CLIENT_SECRET="$ACUMATICA_CLIENT_SECRET" \
             --from-literal=COOKIE_ENCRYPTION_KEY="$COOKIE_ENCRYPTION_KEY" \
             --from-literal=ADMIN_SECRET="$ADMIN_SECRET" \
