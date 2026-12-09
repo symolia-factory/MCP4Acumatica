@@ -1,0 +1,21 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cemp
+  namespace: cemp
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod   # adjust to your ClusterIssuer name
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [cemp.symolia.tech]
+      secretName: cemp-tls
+  rules:
+    - host: cemp.symolia.tech
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: cemp, port: { number: 80 } }

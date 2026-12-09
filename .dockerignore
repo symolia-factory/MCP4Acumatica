@@ -1,0 +1,9 @@
+.git
+.github
+node_modules
+.wrangler
+.dev.vars
+swagger.json
+.index
+docs-chunks
+wrangler.jsonc.local-backup

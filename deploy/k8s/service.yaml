@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: cemp
+  namespace: cemp
+spec:
+  selector: { app: cemp }
+  ports:
+    - port: 80
+      targetPort: 8787

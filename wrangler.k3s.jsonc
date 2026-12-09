@@ -1,0 +1,37 @@
+// Config used ONLY by the k3s dev image (`wrangler dev --local`, workerd/Miniflare).
+// KV / R2 / Durable Objects are emulated locally and persisted on a PVC (--persist-to).
+// Vars below are defaults; the pod's environment (ConfigMap + Secret) is written to
+// .dev.vars at startup by deploy/entrypoint.sh and takes precedence.
+{
+	"name": "mcp4acumatica",
+	"main": "src/index.ts",
+	"compatibility_date": "2025-03-01",
+	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+	"vars": {
+		"ACUMATICA_URL": "https://your-instance.acumatica.com",
+		"ACUMATICA_TENANT": "YourTenant",
+		"ACUMATICA_ENDPOINT_VERSION": "25.200.001",
+		"ACUMATICA_ENDPOINT_NAME": "Default",
+		"ACUMATICA_MAX_RECORDS": "1000",
+		"ACUMATICA_CANARY_GI": "MCPAccess"
+	},
+	"kv_namespaces": [
+		{ "binding": "TOKEN_STORE", "id": "local-token-store" },
+		{ "binding": "OAUTH_KV", "id": "local-token-store" }
+	],
+	"durable_objects": {
+		"bindings": [
+			{ "name": "MCP_OBJECT", "class_name": "AcumaticaMcpServer" },
+			{ "name": "TOKEN_MANAGER", "class_name": "TokenManager" }
+		]
+	},
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["AcumaticaMcpServer"] },
+		{ "tag": "v2", "new_sqlite_classes": ["TokenManager"] }
+	],
+	"rules": [{ "type": "Text", "globs": ["**/*.md", "**/*.sh"], "fallthrough": true }],
+	"r2_buckets": [
+		{ "binding": "mcp4acumatica_logs", "bucket_name": "mcp4acumatica-logs" },
+		{ "binding": "INDEX_STORE", "bucket_name": "mcp4acumatica-index" }
+	]
+}

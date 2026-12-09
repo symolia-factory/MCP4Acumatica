@@ -1,0 +1,121 @@
+# Build the image and deploy it to the Scaleway k3s DEV cluster (namespace cemp).
+# Fork-specific workflow: runs only on `develop`. The upstream release workflows are unused.
+#
+# GitHub environment "dev":
+#   vars:    ACUMATICA_URL, ACUMATICA_TENANT, ACUMATICA_ENDPOINT_VERSION, ... (every var -> ConfigMap)
+#   secrets: KUBE_CONFIG (base64 kubeconfig of the dev cluster),
+#            GHCR_PULL_TOKEN (PAT, read:packages, used by the cluster to pull the image),
+#            ACUMATICA_CLIENT_ID, ACUMATICA_CLIENT_SECRET, COOKIE_ENCRYPTION_KEY, ADMIN_SECRET
+name: Deploy dev (k3s)
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/symolia-factory/mcp4acumatica
+  NAMESPACE: cemp
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:dev
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check required secrets
+        env:
+          S_KUBE: ${{ secrets.KUBE_CONFIG }}
+          S_PAT: ${{ secrets.GHCR_PULL_TOKEN }}
+          S_CID: ${{ secrets.ACUMATICA_CLIENT_ID }}
+          S_CSEC: ${{ secrets.ACUMATICA_CLIENT_SECRET }}
+          S_COOKIE: ${{ secrets.COOKIE_ENCRYPTION_KEY }}
+          S_ADMIN: ${{ secrets.ADMIN_SECRET }}
+        run: |
+          missing=0
+          for p in KUBE:KUBE_CONFIG PAT:GHCR_PULL_TOKEN CID:ACUMATICA_CLIENT_ID CSEC:ACUMATICA_CLIENT_SECRET COOKIE:COOKIE_ENCRYPTION_KEY ADMIN:ADMIN_SECRET; do
+            v="S_${p%%:*}"; [ -n "${!v}" ] || { echo "::error::Missing secret ${p##*:} in environment dev"; missing=1; }
+          done
+          exit $missing
+
+      - uses: azure/setup-kubectl@v4
+
+      - name: Configure kubectl
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          mkdir -p ~/.kube
+          # accept either raw or base64-encoded kubeconfig
+          if echo "$KUBE_CONFIG" | grep -q '^apiVersion'; then
+            echo "$KUBE_CONFIG" > ~/.kube/config
+          else
+            echo "$KUBE_CONFIG" | base64 -d > ~/.kube/config
+          fi
+          chmod 600 ~/.kube/config
+          kubectl cluster-info
+
+      - name: Namespace
+        run: kubectl apply -f deploy/k8s/namespace.yaml
+
+      - name: ConfigMap (environment vars) and Secrets
+        env:
+          VARS_JSON: ${{ toJSON(vars) }}
+          GHCR_USER: ${{ github.repository_owner }}
+          GHCR_PAT: ${{ secrets.GHCR_PULL_TOKEN }}
+          ACUMATICA_CLIENT_ID: ${{ secrets.ACUMATICA_CLIENT_ID }}
+          ACUMATICA_CLIENT_SECRET: ${{ secrets.ACUMATICA_CLIENT_SECRET }}
+          COOKIE_ENCRYPTION_KEY: ${{ secrets.COOKIE_ENCRYPTION_KEY }}
+          ADMIN_SECRET: ${{ secrets.ADMIN_SECRET }}
+        run: |
+          echo "$VARS_JSON" | jq -r 'to_entries[] | "\(.key)=\(.value)"' > /tmp/vars.env
+          kubectl -n "$NAMESPACE" create configmap cemp-config --from-env-file=/tmp/vars.env \
+            --dry-run=client -o yaml | kubectl apply -f -
+          kubectl -n "$NAMESPACE" create secret generic cemp-secrets \
+            --from-literal=ACUMATICA_CLIENT_ID="$ACUMATICA_CLIENT_ID" \
+            --from-literal=ACUMATICA_CLIENT_SECRET="$ACUMATICA_CLIENT_SECRET" \
+            --from-literal=COOKIE_ENCRYPTION_KEY="$COOKIE_ENCRYPTION_KEY" \
+            --from-literal=ADMIN_SECRET="$ADMIN_SECRET" \
+            --dry-run=client -o yaml | kubectl apply -f -
+          kubectl -n "$NAMESPACE" create secret docker-registry ghcr-pull \
+            --docker-server=ghcr.io --docker-username="$GHCR_USER" --docker-password="$GHCR_PAT" \
+            --dry-run=client -o yaml | kubectl apply -f -
+          rm -f /tmp/vars.env
+
+      - name: Deploy
+        run: |
+          sed -i "s/newTag: .*/newTag: ${{ github.sha }}/" deploy/k8s/kustomization.yaml
+          kubectl apply -k deploy/k8s
+
+      - name: Wait for rollout
+        run: |
+          kubectl -n "$NAMESPACE" rollout status deployment/cemp --timeout=300s \
+            || { kubectl -n "$NAMESPACE" describe pod -l app=cemp | tail -40; kubectl -n "$NAMESPACE" logs -l app=cemp --tail=80; exit 1; }

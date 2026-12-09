@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cemp
+  namespace: cemp
+spec:
+  replicas: 1          # local KV/R2/DO state lives on one RWO volume
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: cemp }
+  template:
+    metadata:
+      labels: { app: cemp }
+    spec:
+      imagePullSecrets:
+        - name: ghcr-pull
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: cemp
+          image: ghcr.io/symolia-factory/mcp4acumatica:latest   # replaced by CI
+          ports:
+            - containerPort: 8787
+          env:
+            - name: PUBLIC_HOST
+              value: cemp.symolia.tech
+          envFrom:
+            - configMapRef: { name: cemp-config }
+            - secretRef: { name: cemp-secrets }
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          startupProbe:
+            httpGet: { path: /.well-known/oauth-authorization-server, port: 8787 }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /.well-known/oauth-authorization-server, port: 8787 }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 384Mi }
+            limits: { memory: 1Gi }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: cemp-data

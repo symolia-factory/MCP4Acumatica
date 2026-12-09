@@ -28,6 +28,8 @@ wrangler.jsonc.local-backup
 # Configs for additional workers (one per Acumatica instance, e.g. a release
 # sandbox): instance values, kept in the private tenant repo.
 wrangler.*.jsonc
+# ...except the k3s dev image config (no instance values, built into the image)
+!wrangler.k3s.jsonc
 
 # Drafted GI descriptions are instance data, not project source: they describe
 # one tenant's inquiries — their document-type filters, custom fields and
