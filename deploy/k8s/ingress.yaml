@@ -4,7 +4,7 @@ metadata:
   name: cemp
   namespace: cemp
   annotations:
-    cert-manager.io/cluster-issuer: letsencrypt-prod   # adjust to your ClusterIssuer name
+    cert-manager.io/cluster-issuer: letsencrypt-traefik-prod
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
 spec:
   ingressClassName: traefik
